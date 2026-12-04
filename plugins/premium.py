@@ -5,8 +5,7 @@ from datetime import datetime, timezone, timedelta
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from pyrogram.errors import UserIsBlocked, InputUserDeactivated, PeerIdInvalid
-from info import ADMINS, LOG_CHANNEL
-from utils import temp
+from info import ADMINS
 from database.premium_db import (
     add_premium_user,
     remove_premium_user,
@@ -19,7 +18,7 @@ from database.premium_db import (
 logger = logging.getLogger(__name__)
 
 # Replace with your admin Telegram contact link (e.g., "https://t.me/YourUsername")
-ADMIN_CONTACT_URL = "http://t.me/Cini_Santhe_Owner_Bot"
+ADMIN_CONTACT_URL = "https://t.me/Knmlpro2support_bot"
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -49,7 +48,6 @@ def _plans_keyboard():
 
 
 def _parse_duration(raw: str):
-    """Parse '3month', '12 hour', '7day', '1year' into (seconds, clean_label)."""
     cleaned = raw.strip().lower()
     match = re.match(r"^(\d+)\s*(h|hr|hrs|hour|hours|d|day|days|m|mo|mon|month|months|y|yr|yrs|year|years)$", cleaned)
     if not match:
@@ -76,20 +74,29 @@ def _format_ist(dt):
     return dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
-@Client.on_message(filters.command(["primeum", "premium"]) & filters.user(ADMINS))
+_watcher_started = False
+
+
+def _ensure_watcher(client: Client):
+    global _watcher_started
+    if not _watcher_started:
+        _watcher_started = True
+        asyncio.create_task(_expiry_watcher_loop(client))
+
+
+@Client.on_message(filters.command(["primeum", "premium"]) & filters.user(ADMINS), group=-1)
 async def grant_premium_cmd(client, message):
-    """Admin command: /primeum 123456789, 3month"""
+    """Works in both Personal PM & Groups for Admins."""
+    _ensure_watcher(client)
     raw_args = message.text.split(None, 1)
     if len(raw_args) < 2:
         return await message.reply_text(
             "<b>Usage:</b>\n"
             "<code>/primeum 123456789, 3month</code>\n\n"
-            "<b>Supported units:</b> <code>hour</code>, <code>day</code>, <code>month</code>, <code>year</code>\n"
-            "<i>Examples: 12hour, 7day, 1month, 3month, 1year</i>",
+            "<b>Supported units:</b> <code>hour</code>, <code>day</code>, <code>month</code>, <code>year</code>",
             parse_mode=enums.ParseMode.HTML,
         )
 
-    # Support both comma-separated and space-separated arguments
     parts = [p.strip() for p in re.split(r"[,\s]+", raw_args[1].strip(), maxsplit=1) if p.strip()]
     if len(parts) < 2:
         return await message.reply_text(
@@ -101,13 +108,16 @@ async def grant_premium_cmd(client, message):
     duration_part = parts[1].strip("'\"")
 
     if not user_part.isdigit():
-        return await message.reply_text("❌ User ID must be numeric. Example: <code>/primeum 123456789, 3month</code>", parse_mode=enums.ParseMode.HTML)
+        return await message.reply_text(
+            "❌ User ID must be numeric. Example: <code>/primeum 123456789, 3month</code>",
+            parse_mode=enums.ParseMode.HTML,
+        )
 
     target_user_id = int(user_part)
     seconds, label = _parse_duration(duration_part)
     if not seconds:
         return await message.reply_text(
-            "❌ Invalid duration.\nUse: <code>hour</code>, <code>day</code>, <code>month</code>, or <code>year</code> (e.g., <code>3month</code>, <code>24hour</code>).",
+            "❌ Invalid duration.\nUse: <code>hour</code>, <code>day</code>, <code>month</code>, or <code>year</code> (e.g., <code>3month</code>).",
             parse_mode=enums.ParseMode.HTML,
         )
 
@@ -123,7 +133,6 @@ async def grant_premium_cmd(client, message):
         parse_mode=enums.ParseMode.HTML,
     )
 
-    # Notify the user in PM
     try:
         await client.send_message(
             chat_id=target_user_id,
@@ -139,8 +148,9 @@ async def grant_premium_cmd(client, message):
         pass
 
 
-@Client.on_message(filters.command(["remove_premium", "delpremium"]) & filters.user(ADMINS))
+@Client.on_message(filters.command(["remove_premium", "delpremium"]) & filters.user(ADMINS), group=-1)
 async def revoke_premium_cmd(client, message):
+    _ensure_watcher(client)
     if len(message.command) < 2 or not message.command[1].strip().isdigit():
         return await message.reply_text("Usage: <code>/remove_premium 123456789</code>", parse_mode=enums.ParseMode.HTML)
     target_id = int(message.command[1].strip())
@@ -148,41 +158,51 @@ async def revoke_premium_cmd(client, message):
     await message.reply_text(f"✅ Premium removed for user <code>{target_id}</code>.", parse_mode=enums.ParseMode.HTML)
 
 
-@Client.on_message(filters.command(["plans", "buy", "membership"]) & filters.private)
+@Client.on_message(filters.command(["plans", "buy", "membership"]), group=-1)
 async def show_plans_cmd(client, message):
+    """Works in both Personal PM & Groups."""
+    _ensure_watcher(client)
+    uid = message.from_user.id if message.from_user else 0
     await message.reply_text(
-        PLANS_TEXT.format(message.from_user.id),
+        PLANS_TEXT.format(uid),
         reply_markup=_plans_keyboard(),
         parse_mode=enums.ParseMode.HTML,
         disable_web_page_preview=True,
     )
 
 
-@Client.on_message(filters.command(["myplan", "plan"]) & filters.private)
+@Client.on_message(filters.command(["myplan", "plan"]), group=-1)
 async def my_plan_cmd(client, message):
+    """Works in both Personal PM & Groups."""
+    _ensure_watcher(client)
+    if not message.from_user:
+        return
     info = await get_user_access_status(message.from_user.id)
     status = info["status"]
     if status == "premium":
         text = (
+            f"👤 <b>User:</b> {message.from_user.mention}\n"
             f"👑 <b>Active Plan:</b> Premium ({info['plan']})\n"
             f"📅 <b>Expires On:</b> {_format_ist(info['expires_at'])}\n"
             f"✅ <b>Verification:</b> Not Required"
         )
     elif status == "trial":
         text = (
+            f"👤 <b>User:</b> {message.from_user.mention}\n"
             f"🎁 <b>Active Plan:</b> 1-Day Free Trial\n"
             f"📅 <b>Trial Ends On:</b> {_format_ist(info['expires_at'])}\n"
             f"✅ <b>Verification:</b> Not Required during trial"
         )
     else:
         text = (
+            f"👤 <b>User:</b> {message.from_user.mention}\n"
             f"ℹ️ <b>Active Plan:</b> Free Tier (24h Verification Mode)\n\n"
             f"Upgrade to Premium for instant downloads without verification links!"
         )
     await message.reply_text(text, reply_markup=_plans_keyboard(), parse_mode=enums.ParseMode.HTML)
 
 
-@Client.on_callback_query(filters.regex(r"^buy_premium$"))
+@Client.on_callback_query(filters.regex(r"^buy_premium$"), group=-1)
 async def buy_premium_cb(client, query):
     await query.message.reply_text(
         PLANS_TEXT.format(query.from_user.id),
@@ -193,7 +213,7 @@ async def buy_premium_cb(client, query):
     await query.answer()
 
 
-@Client.on_callback_query(filters.regex(r"^check_my_plan$"))
+@Client.on_callback_query(filters.regex(r"^check_my_plan$"), group=-1)
 async def check_my_plan_cb(client, query):
     info = await get_user_access_status(query.from_user.id)
     if info["status"] == "premium":
@@ -205,15 +225,10 @@ async def check_my_plan_cb(client, query):
     await query.answer(msg[:200], show_alert=True)
 
 
-# --- Background Watcher: Auto-Notify Trial Over & Auto-Remove Expired Premium ---
-_watcher_started = False
-
-
 async def _expiry_watcher_loop(client: Client):
     await asyncio.sleep(15)
     while True:
         try:
-            # 1. Notify users whose 1-day free trial just finished
             expired_trials = await get_expired_trials_to_notify()
             for doc in expired_trials:
                 uid = doc["user_id"]
@@ -238,7 +253,6 @@ async def _expiry_watcher_loop(client: Client):
                 except Exception as exc:
                     logger.debug("Trial expiry notify skipped for %s: %s", uid, exc)
 
-            # 2. Auto-remove expired Premium memberships & notify users
             expired_prems = await get_expired_premiums()
             for doc in expired_prems:
                 uid = doc["user_id"]
@@ -266,12 +280,3 @@ async def _expiry_watcher_loop(client: Client):
             logger.error("Expiry watcher error: %s", e)
 
         await asyncio.sleep(60)
-
-
-@Client.on_message(filters.all, group=-99)
-async def _start_watcher_once(client, message):
-    global _watcher_started
-    if not _watcher_started:
-        _watcher_started = True
-        asyncio.create_task(_expiry_watcher_loop(client))
-    message.continue_propagation()
