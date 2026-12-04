@@ -38,47 +38,133 @@ RESULT_STATE = {}
 SPELL_CHECK = {}
 
 
+def _get_primary_media_text(file):
+    """Return caption if present and non-empty, otherwise fall back to file_name."""
+    caption = (getattr(file, "caption", None) or "").strip()
+    file_name = (getattr(file, "file_name", None) or "").strip()
+    if caption:
+        # Take the first meaningful line of caption if multi-line promotional text exists
+        lines = [line.strip() for line in caption.splitlines() if line.strip()]
+        for line in lines:
+            # Skip pure telegram channel links/usernames to pick actual title line
+            if not re.match(r'^(@\w+|https?://\S+|t\.me/\S+|join\b)', line, re.I):
+                return line
+        return lines[0]
+    return file_name
+
+
+def _get_combined_media_text(file):
+    """Combine caption and file_name so both are searched/extracted accurately."""
+    caption = (getattr(file, "caption", None) or "").strip()
+    file_name = (getattr(file, "file_name", None) or "").strip()
+    return f"{caption} {file_name}".strip()
+
+
 def _format_clean_file_label(file):
-    """Build '(Size) Movie name (Year) language subtitles' label cleanly."""
-    raw_name = getattr(file, "file_name", "") or ""
+    """Build '(Size) Movie name (Year) language subtitles' preferring caption over file_name."""
+    primary_text = _get_primary_media_text(file)
+    combined_text = _get_combined_media_text(file)
     file_size = get_size(getattr(file, "file_size", 0) or 0)
 
-    year_match = re.search(r'\b(19\d{2}|20\d{2})\b', raw_name)
+    # Extract Year from primary text first, then combined text
+    year_match = re.search(r'\b(19\d{2}|20\d{2})\b', primary_text) or re.search(r'\b(19\d{2}|20\d{2})\b', combined_text)
     year = f"({year_match.group(1)})" if year_match else ""
 
-    lang_map = {
-        "kannada": "Kan", "hindi": "Hin", "english": "Eng",
-        "tamil": "Tam", "telugu": "Tel", "malayalam": "Mal",
-        "bengali": "Ben", "marathi": "Mar", "multi": "Multi"
-    }
-    found_langs = [short for full, short in lang_map.items() if re.search(rf"\b{full}\b", raw_name, re.I)]
-    lang_str = "/".join(found_langs[:2]) if found_langs else ""
+    # Extract Languages from combined (caption + file_name) so nothing is missed
+    lang_patterns = [
+        (r'\b(kannada|kannad|kanada|kann|kan|kn)\b', "Kan"),
+        (r'\b(hindi|hin|hi)\b', "Hin"),
+        (r'\b(telugu|tel|te)\b', "Tel"),
+        (r'\b(tamil|tam|ta)\b', "Tam"),
+        (r'\b(malayalam|mal|mly|ml)\b', "Mal"),
+        (r'\b(english|eng|en)\b', "Eng"),
+        (r'\b(bengali|bangla|ben|bn)\b', "Ben"),
+        (r'\b(marathi|mar|mr)\b', "Mar"),
+        (r'\b(multi|dual)\b', "Multi"),
+    ]
+    found_langs = [short for pat, short in lang_patterns if re.search(pat, combined_text, re.I)]
+    lang_str = "/".join(dict.fromkeys(found_langs)) if found_langs else ""
 
-    sub_str = "ESub" if re.search(r'\b(esub|msub|sub|subs|subtitle|subtitles)\b', raw_name, re.I) else ""
+    # Extract Subtitles from combined text
+    sub_str = "ESub" if re.search(r'\b(esub|esubs|msub|msubs|sub|subs|subtitle|subtitles)\b', combined_text, re.I) else ""
 
-    clean_name = re.sub(r'\.(mkv|mp4|avi|webm|mov|flv)$', '', raw_name, flags=re.I)
+    # Clean Title from primary text (caption first, fallback to file_name)
+    clean_name = re.sub(r'\.(mkv|mp4|avi|webm|mov|flv)$', '', primary_text, flags=re.I)
     clean_name = re.sub(r'(@\w+|www\.\S+|https?://\S+)', '', clean_name)
-    if year_match:
+    if year_match and year_match.group(1) in clean_name:
         clean_name = clean_name.split(year_match.group(1))[0]
     else:
-        clean_name = re.split(r'\b(2160p|1440p|1080p|720p|540p|480p|360p|4k|uhd|hdrip|web-?dl|webrip|bluray|dvdrip|camrip|predvd)\b', clean_name, maxsplit=1, flags=re.I)[0]
+        clean_name = re.split(
+            r'\b(2160p|1440p|1080p|720p|540p|480p|360p|4k|uhd|hdrip|web-?dl|webrip|bluray|dvdrip|camrip|predvd)\b',
+            clean_name, maxsplit=1, flags=re.I
+        )[0]
     clean_name = re.sub(r'[._\[\]\(\)\-]+', ' ', clean_name)
     clean_name = re.sub(r'\s+', ' ', clean_name).strip()
 
     if not clean_name:
-        clean_name = re.sub(r'[._]+', ' ', raw_name).strip()
+        fallback = getattr(file, "file_name", "") or primary_text
+        clean_name = re.sub(r'[._]+', ' ', fallback).strip()
 
     parts = [f"({file_size})", clean_name, year, lang_str, sub_str]
     return " ".join(p for p in parts if p)
 
 
-def _build_split_file_row(file, callback_prefix="files"):
-    """Build split row: [🔑] + [(Size) Movie name (Year) language subtitles]."""
-    label = _format_clean_file_label(file)
-    return [
-        InlineKeyboardButton("🔑", callback_data=f"fileinfo#{file.file_id}"),
-        InlineKeyboardButton(text=label, callback_data=f"{callback_prefix}#{file.file_id}")
+def _extract_popup_details(file):
+    """Build exact Key Info popup text preferring caption over file_name."""
+    primary_text = _get_primary_media_text(file)
+    combined_text = _get_combined_media_text(file)
+
+    clean_full_title = re.sub(r'\.(mkv|mp4|avi|webm|mov|flv)$', '', primary_text, flags=re.I)
+    clean_full_title = re.sub(r'[._]+', ' ', clean_full_title).strip()
+
+    lang_map = [
+        (r'\b(kannada|kannad|kanada|kann|kan|kn)\b', "Kannada"),
+        (r'\b(hindi|hin|hi)\b', "Hindi"),
+        (r'\b(english|eng|en)\b', "English"),
+        (r'\b(telugu|tel|te)\b', "Telugu"),
+        (r'\b(tamil|tam|ta)\b', "Tamil"),
+        (r'\b(malayalam|mal|mly|ml)\b', "Malayalam"),
+        (r'\b(bengali|bangla|ben|bn)\b', "Bengali"),
+        (r'\b(marathi|mar|mr)\b', "Marathi"),
+        (r'\b(multi|dual)\b', "Multi-Audio"),
     ]
+    found_langs = [full for pat, full in lang_map if re.search(pat, combined_text, re.I)]
+    languages = ", ".join(dict.fromkeys(found_langs)) if found_langs else "Not Mentioned"
+
+    qual_match = re.search(r'\b(2160p|4K|UHD|1440p|1080p|720p|540p|480p|360p)\b', combined_text, re.I)
+    quality = qual_match.group(1) if qual_match else "Not Mentioned"
+    if quality.lower() in ["4k", "uhd"]:
+        quality = quality.upper()
+
+    if re.search(r'\b(esub|esubs)\b', combined_text, re.I):
+        subtitles = "ESub"
+    elif re.search(r'\b(msub|msubs)\b', combined_text, re.I):
+        subtitles = "MSub"
+    elif re.search(r'\b(sub|subs|subtitle|subtitles)\b', combined_text, re.I):
+        subtitles = "Available"
+    else:
+        subtitles = "No Subtitles"
+
+    return (
+        f"{clean_full_title}\n\n"
+        f"Language:- {languages}\n"
+        f"Quality:- {quality}\n"
+        f"Subtitles:- {subtitles}"
+    )
+
+
+def _build_file_button_row(file, callback_prefix="files", key_mode=False):
+    """Build full-width file button; routes to popup if key_mode=True else normal download."""
+    label = _format_clean_file_label(file)
+    if key_mode:
+        return [InlineKeyboardButton(text=f"🔑 {label}", callback_data=f"fileinfo#{file.file_id}")]
+    return [InlineKeyboardButton(text=label, callback_data=f"{callback_prefix}#{file.file_id}")]
+
+
+def _key_toggle_row(control_key, key_mode=False):
+    """Build the top Key Info mode toggle button row."""
+    text = "🔑 Key Info: ON (Tap file for details)" if key_mode else "🔑 Key Info: OFF"
+    return [InlineKeyboardButton(text, callback_data=f"resultkeymode:{control_key}")]
 
 
 async def _show_ai_discovery(client, message, query_text):
@@ -172,6 +258,7 @@ async def next_page(bot, query):
         return
 
     state = RESULT_STATE.get(key, {})
+    key_mode = bool(state.get("key_mode", False))
     filtered_files = state.get("filtered_files")
     if filtered_files is not None:
         total = len(filtered_files)
@@ -199,18 +286,15 @@ async def next_page(bot, query):
     state.update({"current_files": files, "offset": offset, "total": total})
     RESULT_STATE[key] = state
 
-    if not files:
-        return
-
     if HYPER_MODE:
         cap_lines = []
         for file in files:
             file_link = f"https://t.me/{temp.U_NAME}?start=file_{file.file_id}"
-            cap_lines.append(f"📁 {get_size(file.file_size)} - [{file.file_name}]({file_link})")
+            cap_lines.append(f"📁 {get_size(file.file_size)} - [{_get_primary_media_text(file)}]({file_link})")
         cap_text = "\n".join(cap_lines)
         btn = []
     else:
-        btn = [_build_split_file_row(file, "files") for file in files]
+        btn = [_build_file_button_row(file, "files", key_mode=key_mode) for file in files]
             
     if 0 < offset <= 10:
         off_set = 0
@@ -241,15 +325,21 @@ async def next_page(bot, query):
                 InlineKeyboardButton("NEXT ▶️", callback_data=f"next_{req}_{key}_{n_offset}")
             ]
         )
-    # Keep the three search controls at the TOP of every result page.
+    btn.insert(0, _key_toggle_row(key, key_mode=key_mode))
     btn.insert(0, [
         InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{key}"),
         InlineKeyboardButton("🌐 LANGUAGES", callback_data=f"resultlang:{key}"),
         InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
     ])
     RESULT_KEYBOARDS[key] = list(btn)
-    state = RESULT_STATE.get(key, {})
-    state.update({"current_files": files, "offset": offset, "total": total})
+    state.update({
+        "current_files": files,
+        "offset": offset,
+        "total": total,
+        "n_offset": n_offset,
+        "req": int(req),
+        "prefix": "files",
+    })
     RESULT_STATE[key] = state
 
     try:
@@ -278,9 +368,9 @@ async def advantage_spoll_choker(bot, query):
         return await query.message.delete()
     movies = SPELL_CHECK.get(query.message.reply_to_message.id)
     if not movies:
-        return await query.answer(script.OLD_MES, show_alert=True)#script change
+        return await query.answer(script.OLD_MES, show_alert=True)
     movie = movies[(int(movie_))]
-    await query.answer(script.CHK_MOV_ALRT)#script change
+    await query.answer(script.CHK_MOV_ALRT)
     k = await manual_filters(bot, query.message, text=movie)
     if k == False:
         files, offset, total_results = await ai_aware_search(movie, offset=0, filter=True)
@@ -288,7 +378,7 @@ async def advantage_spoll_choker(bot, query):
             k = (movie, files, offset, total_results)
             await auto_filter(bot, query, k)
         else:
-            k = await query.message.edit(script.MOV_NT_FND)#script change
+            k = await query.message.edit(script.MOV_NT_FND)
             await asyncio.sleep(10)
             await k.delete()
 
@@ -301,10 +391,62 @@ async def cb_handler(client: Client, query: CallbackQuery):
         if not details:
             return await query.answer("File details not found!", show_alert=True)
         media = details[0]
-        full_name = getattr(media, "file_name", "") or "Unknown"
-        size = get_size(getattr(media, "file_size", 0) or 0)
-        popup_text = f"{full_name}\n\nSize: {size}"
+        popup_text = _extract_popup_details(media)
         return await query.answer(popup_text[:200], show_alert=True)
+
+    if query.data.startswith("resultkeymode:"):
+        key = query.data.split(":", 1)[1]
+        state = RESULT_STATE.get(key)
+        if not state or key not in BUTTONS:
+            return await query.answer("Search expired. Please search again.", show_alert=True)
+        new_mode = not bool(state.get("key_mode", False))
+        state["key_mode"] = new_mode
+        RESULT_STATE[key] = state
+
+        filtered_files = state.get("filtered_files")
+        offset = state.get("offset", 0)
+        req = state.get("req", query.from_user.id)
+        if filtered_files is not None:
+            keyboard = _build_filter_keyboard(key, req, filtered_files, offset)
+        else:
+            current_files = state.get("current_files") or []
+            total = state.get("total", len(current_files))
+            n_offset = state.get("n_offset", 0)
+            prefix = state.get("prefix", "files")
+            keyboard = [_build_file_button_row(f, prefix, key_mode=new_mode) for f in current_files]
+            if total > 10:
+                off_set = 0 if 0 < offset <= 10 else (None if offset == 0 else offset - 10)
+                if not n_offset:
+                    keyboard.append([
+                        InlineKeyboardButton("◀️ BACK", callback_data=f"next_{req}_{key}_{off_set}"),
+                        InlineKeyboardButton(f"📃 {math.ceil(int(offset) / 10) + 1} / {math.ceil(total / 10)}", callback_data="pages")
+                    ])
+                elif off_set is None:
+                    keyboard.append([
+                        InlineKeyboardButton(f"📃 {math.ceil(int(offset) / 10) + 1} / {math.ceil(total / 10)}", callback_data="pages"),
+                        InlineKeyboardButton("NEXT ▶️", callback_data=f"next_{req}_{key}_{n_offset}")
+                    ])
+                else:
+                    keyboard.append([
+                        InlineKeyboardButton("◀️ BACK", callback_data=f"next_{req}_{key}_{off_set}"),
+                        InlineKeyboardButton(f"📃 {math.ceil(int(offset) / 10) + 1} / {math.ceil(total / 10)}", callback_data="pages"),
+                        InlineKeyboardButton("NEXT ▶️", callback_data=f"next_{req}_{key}_{n_offset}")
+                    ])
+            else:
+                keyboard.append([InlineKeyboardButton(text="📃 1/1", callback_data="pages")])
+            keyboard.insert(0, _key_toggle_row(key, key_mode=new_mode))
+            keyboard.insert(0, [
+                InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{key}"),
+                InlineKeyboardButton("🌐 LANGUAGES", callback_data=f"resultlang:{key}"),
+                InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
+            ])
+
+        RESULT_KEYBOARDS[key] = list(keyboard)
+        try:
+            await query.message.edit_reply_markup(InlineKeyboardMarkup(keyboard))
+        except MessageNotModified:
+            pass
+        return await query.answer("🔑 Key Info ON: Tap any file to view details" if new_mode else "🔑 Key Info OFF: Tap any file to download")
 
     if query.data.startswith("streamlinks#"):
         file_id = query.data.split("#", 1)[1]
@@ -451,10 +593,11 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{key}"),
                 InlineKeyboardButton("🌐 LANGUAGES", callback_data=f"resultlang:{key}"),
                 InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
-            ]
+            ],
+            _key_toggle_row(key, key_mode=False),
         ]
         for f in files:
-            buttons.append(_build_split_file_row(f, "files"))
+            buttons.append(_build_file_button_row(f, "files", key_mode=False))
         RESULT_KEYBOARDS[key] = list(buttons)
         RESULT_STATE[key] = {
             "search": used_variant,
@@ -462,6 +605,10 @@ async def cb_handler(client: Client, query: CallbackQuery):
             "current_files": list(files),
             "offset": 0,
             "total": total,
+            "n_offset": int(offset) if str(offset).isdigit() else 0,
+            "req": query.from_user.id,
+            "prefix": "files",
+            "key_mode": False,
             "filter_kind": None,
             "filter_value": None,
         }
@@ -473,7 +620,6 @@ async def cb_handler(client: Client, query: CallbackQuery):
         )
         return
     elif query.data == "close_data":
-
         await query.message.delete()
     elif query.data == "delallconfirm":
         userid = query.from_user.id
@@ -1037,19 +1183,20 @@ async def auto_filter(client, msg, spoll=False):
         search, files, offset, total_results = spoll
 
     pre = 'filep' if settings['file_secure'] else 'file'
+    req = message.from_user.id if message.from_user else 0
+    n_offset = int(offset) if str(offset).isdigit() else 0
 
     if HYPER_MODE:
         cap_lines = []
         for file in files:
             file_link = f"https://t.me/{temp.U_NAME}?start={pre}_{file.file_id}"
-            cap_lines.append(f"✨{get_size(file.file_size)}➵[{file.file_name}]({file_link})")
+            cap_lines.append(f"✨{get_size(file.file_size)}➵[{_get_primary_media_text(file)}]({file_link})")
         cap_text = "\n".join(cap_lines)
 
         btn = []
         if offset != "":
             key = f"{message.chat.id}-{message.id}"
             BUTTONS[key] = search
-            req = message.from_user.id if message.from_user else 0
             btn.append([
                 InlineKeyboardButton(text=f"📃 1/{math.ceil(int(total_results) / 10)}", callback_data="pages"),
                 InlineKeyboardButton(text="NEXT ▶️", callback_data=f"next_{req}_{key}_{offset}")
@@ -1057,11 +1204,10 @@ async def auto_filter(client, msg, spoll=False):
         else:
             btn.append([InlineKeyboardButton(text="📃 1/1", callback_data="pages")])
     else:
-        btn = [_build_split_file_row(file, pre) for file in files]
+        btn = [_build_file_button_row(file, pre, key_mode=False) for file in files]
         if offset != "":
             key = f"{message.chat.id}-{message.id}"
             BUTTONS[key] = search
-            req = message.from_user.id if message.from_user else 0
             btn.append([
                 InlineKeyboardButton(text=f"📃 1/{math.ceil(int(total_results) / 10)}", callback_data="pages"),
                 InlineKeyboardButton(text="NEXT ▶️", callback_data=f"next_{req}_{key}_{offset}")
@@ -1069,9 +1215,9 @@ async def auto_filter(client, msg, spoll=False):
         else:
             btn.append([InlineKeyboardButton(text="📃 1/1", callback_data="pages")])
             
-    # Search controls must appear ABOVE the movie/file buttons, not at the bottom.
     control_key = f"{message.chat.id}-{message.id}"
     BUTTONS[control_key] = search
+    btn.insert(0, _key_toggle_row(control_key, key_mode=False))
     btn.insert(0, [
         InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{control_key}"),
         InlineKeyboardButton("🌐 LANGUAGES", callback_data=f"resultlang:{control_key}"),
@@ -1084,11 +1230,15 @@ async def auto_filter(client, msg, spoll=False):
         "current_files": list(files),
         "offset": 0,
         "total": total_results,
+        "n_offset": n_offset,
+        "req": req,
+        "prefix": pre,
+        "key_mode": False,
         "filter_kind": None,
         "filter_value": None,
     }
 
-    imdb = await get_poster(search, file=(files[0]).file_name) if settings["imdb"] else None
+    imdb = await get_poster(search, file=_get_primary_media_text(files[0])) if settings["imdb"] else None
     TEMPLATE = settings['template']
     if imdb:
         cap = TEMPLATE.format(
@@ -1329,7 +1479,7 @@ async def result_apply_filter(client, query):
             "BEN": ("bengali", "bangla", "ben", "bn"),
             "ENG": ("english", "eng", "en"),
             "HIN": ("hindi", "hin", "hi"),
-            "KAN": ("kannada", "kanada", "kannad", "kan", "kn"),
+            "KAN": ("kannada", "kanada", "kannad", "kann", "kan", "kn"),
             "MAL": ("malayalam", "mal", "mly", "ml"),
             "MAR": ("marathi", "mar", "mr"),
             "TAM": ("tamil", "tam", "ta"),
@@ -1338,7 +1488,8 @@ async def result_apply_filter(client, query):
         quality_pattern = re.compile(r"(?<!\d)(2160p|1440p|1080p|720p|540p|480p|360p|4k|uhd)(?!\d)", re.I)
 
         def matches(item, filters_to_apply):
-            name = f"{getattr(item, 'file_name', '') or ''} {getattr(item, 'caption', '') or ''}".lower()
+            # Search across BOTH file_name and caption
+            name = _get_combined_media_text(item).lower()
             for filter_kind, filter_value in filters_to_apply.items():
                 if filter_kind == "lang":
                     terms = aliases.get(filter_value, (filter_value.lower(),))
@@ -1387,14 +1538,20 @@ async def result_apply_filter(client, query):
 
 
 def _build_filter_keyboard(key, requester_id, files, offset):
+    state = RESULT_STATE.get(key, {})
+    key_mode = bool(state.get("key_mode", False))
+    prefix = state.get("prefix", "files")
     page_files = files[offset:offset + 10]
-    rows = [[
-        InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{key}"),
-        InlineKeyboardButton("🌐 LANGUAGE", callback_data=f"resultlang:{key}"),
-        InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
-    ]]
+    rows = [
+        [
+            InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{key}"),
+            InlineKeyboardButton("🌐 LANGUAGE", callback_data=f"resultlang:{key}"),
+            InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
+        ],
+        _key_toggle_row(key, key_mode=key_mode),
+    ]
     for file in page_files:
-        rows.append(_build_split_file_row(file, "files"))
+        rows.append(_build_file_button_row(file, prefix, key_mode=key_mode))
     total_pages = max(1, math.ceil(len(files) / 10))
     nav = []
     if offset > 0:
@@ -1482,14 +1639,15 @@ async def result_undo_filter(client, query):
     if active:
         aliases = {
             "BEN": ("bengali", "bangla", "ben", "bn"), "ENG": ("english", "eng", "en"),
-            "HIN": ("hindi", "hin", "hi"), "KAN": ("kannada", "kanada", "kannad", "kan", "kn"),
+            "HIN": ("hindi", "hin", "hi"), "KAN": ("kannada", "kanada", "kannad", "kann", "kan", "kn"),
             "MAL": ("malayalam", "mal", "mly", "ml"), "MAR": ("marathi", "mar", "mr"),
             "TAM": ("tamil", "tam", "ta"), "TEL": ("telugu", "tel", "te"),
         }
         qpat = re.compile(r"(?<!\d)(2160p|1440p|1080p|720p|540p|480p|360p|4k|uhd)(?!\d)", re.I)
         filtered = []
         for item in base_files:
-            name = f"{getattr(item, 'file_name', '') or ''} {getattr(item, 'caption', '') or ''}".lower()
+            # Search across BOTH file_name and caption
+            name = _get_combined_media_text(item).lower()
             ok = True
             for kind, value in active.items():
                 if kind == "lang" and not any(re.search(rf"(?<![a-z]){re.escape(t)}(?![a-z])", name) for t in aliases.get(value, (value.lower(),))):
