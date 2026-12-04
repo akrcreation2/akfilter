@@ -38,6 +38,49 @@ RESULT_STATE = {}
 SPELL_CHECK = {}
 
 
+def _format_clean_file_label(file):
+    """Build '(Size) Movie name (Year) language subtitles' label cleanly."""
+    raw_name = getattr(file, "file_name", "") or ""
+    file_size = get_size(getattr(file, "file_size", 0) or 0)
+
+    year_match = re.search(r'\b(19\d{2}|20\d{2})\b', raw_name)
+    year = f"({year_match.group(1)})" if year_match else ""
+
+    lang_map = {
+        "kannada": "Kan", "hindi": "Hin", "english": "Eng",
+        "tamil": "Tam", "telugu": "Tel", "malayalam": "Mal",
+        "bengali": "Ben", "marathi": "Mar", "multi": "Multi"
+    }
+    found_langs = [short for full, short in lang_map.items() if re.search(rf"\b{full}\b", raw_name, re.I)]
+    lang_str = "/".join(found_langs[:2]) if found_langs else ""
+
+    sub_str = "ESub" if re.search(r'\b(esub|msub|sub|subs|subtitle|subtitles)\b', raw_name, re.I) else ""
+
+    clean_name = re.sub(r'\.(mkv|mp4|avi|webm|mov|flv)$', '', raw_name, flags=re.I)
+    clean_name = re.sub(r'(@\w+|www\.\S+|https?://\S+)', '', clean_name)
+    if year_match:
+        clean_name = clean_name.split(year_match.group(1))[0]
+    else:
+        clean_name = re.split(r'\b(2160p|1440p|1080p|720p|540p|480p|360p|4k|uhd|hdrip|web-?dl|webrip|bluray|dvdrip|camrip|predvd)\b', clean_name, maxsplit=1, flags=re.I)[0]
+    clean_name = re.sub(r'[._\[\]\(\)\-]+', ' ', clean_name)
+    clean_name = re.sub(r'\s+', ' ', clean_name).strip()
+
+    if not clean_name:
+        clean_name = re.sub(r'[._]+', ' ', raw_name).strip()
+
+    parts = [f"({file_size})", clean_name, year, lang_str, sub_str]
+    return " ".join(p for p in parts if p)
+
+
+def _build_split_file_row(file, callback_prefix="files"):
+    """Build split row: [🔑] + [(Size) Movie name (Year) language subtitles]."""
+    label = _format_clean_file_label(file)
+    return [
+        InlineKeyboardButton("🔑", callback_data=f"fileinfo#{file.file_id}"),
+        InlineKeyboardButton(text=label, callback_data=f"{callback_prefix}#{file.file_id}")
+    ]
+
+
 async def _show_ai_discovery(client, message, query_text):
     """Show AI-discovered movie titles as buttons; do not query Media here."""
     movies = await discover_movies_with_timeout(query_text)
@@ -159,8 +202,6 @@ async def next_page(bot, query):
     if not files:
         return
 
-    settings = await get_settings(query.message.chat.id)
-
     if HYPER_MODE:
         cap_lines = []
         for file in files:
@@ -169,15 +210,7 @@ async def next_page(bot, query):
         cap_text = "\n".join(cap_lines)
         btn = []
     else:
-        btn = []
-        for file in files:
-            if settings['button']:
-                btn.append([InlineKeyboardButton(text=f"📂[{get_size(file.file_size)}] ➵ {file.file_name}"[:64], callback_data=f'files#{file.file_id}')])
-            else:
-                btn.append([
-                    InlineKeyboardButton(text=f"{file.file_name}"[:60], callback_data=f'files#{file.file_id}'),
-                    InlineKeyboardButton(text=f"{get_size(file.file_size)}", callback_data=f'files_#{file.file_id}')
-                ])
+        btn = [_build_split_file_row(file, "files") for file in files]
             
     if 0 < offset <= 10:
         off_set = 0
@@ -262,6 +295,17 @@ async def advantage_spoll_choker(bot, query):
 
 @Client.on_callback_query()
 async def cb_handler(client: Client, query: CallbackQuery):
+    if query.data.startswith("fileinfo#"):
+        file_id = query.data.split("#", 1)[1]
+        details = await get_file_details(file_id)
+        if not details:
+            return await query.answer("File details not found!", show_alert=True)
+        media = details[0]
+        full_name = getattr(media, "file_name", "") or "Unknown"
+        size = get_size(getattr(media, "file_size", 0) or 0)
+        popup_text = f"{full_name}\n\nSize: {size}"
+        return await query.answer(popup_text[:200], show_alert=True)
+
     if query.data.startswith("streamlinks#"):
         file_id = query.data.split("#", 1)[1]
         try:
@@ -269,15 +313,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
             if not details:
                 return await query.answer("File is no longer available.", show_alert=True)
             media = details[0]
-            # Accept the existing STREAM_URL setup, while retaining support for
-            # the newer DOWNLOAD_SERVER_* variable names.
             server_url = (
                 os.environ.get("DOWNLOAD_SERVER_URL")
                 or os.environ.get("STREAM_URL")
                 or os.environ.get("KEEP_ALIVE_URL")
                 or ""
             ).rstrip("/")
-            # This must match API_SECRET configured on the Cini-Santhe Render service.
             api_key = (
                 os.environ.get("DOWNLOAD_SERVER_API_KEY")
                 or os.environ.get("STREAM_SECRET")
@@ -321,9 +362,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             logger.exception("Could not create stream/download links: %s", exc)
             return await query.answer("Could not create links. Check STREAM_URL and LOG_CHANNEL settings.", show_alert=True)
 
-    # This catch-all callback handler is registered before the dedicated filter
-    # handlers, so route result-control callbacks here to prevent the generic
-    # "Piracy Is Crime" answer from swallowing them.
+    # Route result-control callbacks here before catch-all
     if query.data.startswith("resultlang:"):
         return await result_language_menu(client, query)
     elif query.data.startswith("resultquality:"):
@@ -404,25 +443,28 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 parse_mode=enums.ParseMode.HTML,
             )
 
-        settings = await get_settings(query.message.chat.id)
         key = f"{query.message.chat.id}-{query.message.id}"
         BUTTONS[key] = used_variant
-        req = query.from_user.id
 
         buttons = [
             [
-                InlineKeyboardButton("🌐 LANGUAGES", callback_data=f"resultlang:{control_key}"),
-                InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{control_key}"),
+                InlineKeyboardButton("📤 SEND ALL", callback_data=f"resultall:{key}"),
+                InlineKeyboardButton("🌐 LANGUAGES", callback_data=f"resultlang:{key}"),
+                InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
             ]
         ]
         for f in files:
-            if settings['button']:
-                buttons.append([InlineKeyboardButton(text=f"📂[{get_size(f.file_size)}] ➵ {f.file_name}"[:64], callback_data=f"files#{f.file_id}")])
-            else:
-                buttons.append([
-                    InlineKeyboardButton(text=f.file_name[:60], callback_data=f"files#{f.file_id}"),
-                    InlineKeyboardButton(text=f"{get_size(f.file_size)}", callback_data=f"files_#{f.file_id}"),
-                ])
+            buttons.append(_build_split_file_row(f, "files"))
+        RESULT_KEYBOARDS[key] = list(buttons)
+        RESULT_STATE[key] = {
+            "search": used_variant,
+            "filtered_files": None,
+            "current_files": list(files),
+            "offset": 0,
+            "total": total,
+            "filter_kind": None,
+            "filter_value": None,
+        }
         await query.message.edit_text(
             f"🎬 <b>{movie.title}</b>" + (f" ({movie.year})" if movie.year else "") +
             "\n\n📁 Available files:",
@@ -745,7 +787,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
             InlineKeyboardButton("♛ ᴊᴏɪɴ ᴏᴜʀ ᴍᴀɪɴ ᴄʜᴀɴɴᴇʟ ♛", url="https://t.me/+pZsXBpmZGrczNGM1")
             ],[
             InlineKeyboardButton("𖤓 ʜᴇʟᴘ 𖤓", callback_data="help"),
-            InlineKeyboardButton("☠︎︎ ᴀʙᴏᴜᴛ ☠︎︎", callback_data="about")
+            InlineKeyboardButton("☠ ᴀʙᴏᴜᴛ ☠", callback_data="about")
             ]]
         reply_markup = InlineKeyboardMarkup(buttons)
         await query.message.edit_text(
@@ -975,19 +1017,8 @@ async def auto_filter(client, msg, spoll=False):
         if message.text.startswith("/"): return  # ignore commands
         if re.findall(r"((^\/|^,|^!|^\.|^[\U0001F600-\U000E007F]).*)", message.text):
             return
-        # AI search accepts normal Telegram prose, including long natural-language
-        # requests.  Commands/empty messages are still ignored above.
         if 2 < len(message.text) <= 4000:
             search = message.text.strip()
-            # Discovery is a separate first stage. It finds movie titles from
-            # public/AI metadata and DOES NOT touch Media until a title button
-            # is clicked. Technical/file-oriented queries retain the existing
-            # search path unchanged.
-            # Discovery-first for normal movie/person prose. The discovery layer
-            # uses public external sources only; it never reads Media here.
-            # Technical/file queries (720p, 1GB, S01E02, etc.) keep the fast
-            # legacy database path unchanged. If public discovery returns nothing,
-            # fall back to the existing search so old queries continue to work.
             if looks_like_discovery_query(search):
                 shown = await _show_ai_discovery(client, message, search)
                 if shown:
@@ -1026,15 +1057,7 @@ async def auto_filter(client, msg, spoll=False):
         else:
             btn.append([InlineKeyboardButton(text="📃 1/1", callback_data="pages")])
     else:
-        btn = []
-        for file in files:
-            if settings["button"]:
-                btn.append([InlineKeyboardButton(text=f"✨[{get_size(file.file_size)}]➵{file.file_name}"[:64], callback_data=f'{pre}#{file.file_id}')])
-            else:
-                btn.append([
-                    InlineKeyboardButton(text=f"{file.file_name}"[:60], callback_data=f'{pre}#{file.file_id}'),
-                    InlineKeyboardButton(text=f"{get_size(file.file_size)}", callback_data=f'{pre}#{file.file_id}')
-                ])
+        btn = [_build_split_file_row(file, pre) for file in files]
         if offset != "":
             key = f"{message.chat.id}-{message.id}"
             BUTTONS[key] = search
@@ -1152,7 +1175,7 @@ async def advantage_spell_chok(client, msg):
     settings = await get_settings(msg.chat.id)
     query = re.sub(
         r"\b(pl(i|e)*?(s|z+|ease|se|ese|(e+)s(e)?)|((send|snd|giv(e)?|gib)(\sme)?)|movie(s)?|new|latest|br((o|u)h?)*|^h(e|a)?(l)*(o)*|mal(ayalam)?|t(h)?amil|file|that|find|und(o)*|kit(t(i|y)?)?o(w)?|thar(u)?(o)*w?|kittum(o)*|aya(k)*(um(o)*)?|full\smovie|any(one)|with\ssubtitle(s)?)",
-        "", msg.text, flags=re.IGNORECASE)  # plis contribute some common words
+        "", msg.text, flags=re.IGNORECASE)
     query = query.strip() + " movie"
     try:
         movies = await get_poster(mv_rqst, bulk=True)
@@ -1170,7 +1193,7 @@ async def advantage_spell_chok(client, msg):
              ]]
         
         k = await msg.reply_text(
-            text=script.SPOLL_NOT_FND, #IN SCRIPT CHANGE DONOT CHANGE CODE
+            text=script.SPOLL_NOT_FND,
             reply_markup=InlineKeyboardMarkup(button),
             reply_to_message_id=msg.id
         )
@@ -1223,7 +1246,6 @@ async def result_language_menu(client, query):
     key = query.data.split(":", 1)[1]
     if key not in BUTTONS:
         return await query.answer("Search expired. Please search again.", show_alert=True)
-    # Keep the language selector compact and limited to the eight requested languages.
     langs = [
         ("Kannada", "KAN"), ("English", "ENG"),
         ("Malayalam", "MAL"), ("Hindi", "HIN"),
@@ -1288,7 +1310,6 @@ async def result_apply_filter(client, query):
 
     try:
         state = RESULT_STATE.setdefault(key, {"search": search, "filtered_files": None, "current_files": []})
-        # Load the original candidate set once, then keep all selected filters in memory.
         candidates = state.get("base_files")
         if candidates is None:
             candidates, _, _ = await get_search_results(search, max_results=1000, offset=0, filter=True)
@@ -1337,7 +1358,6 @@ async def result_apply_filter(client, query):
             label_map = {"BEN": "Bengali", "ENG": "English", "HIN": "Hindi", "KAN": "Kannada",
                          "MAL": "Malayalam", "MAR": "Marathi", "TAM": "Tamil", "TEL": "Telugu"}
             label = label_map.get(value, value) if kind == "lang" else value
-            # Do not mutate current filters when the new combination has no matches.
             return await query.answer(
                 f"No {label} files match the current filters. Try another language/quality or press Restart.",
                 show_alert=True,
@@ -1374,10 +1394,7 @@ def _build_filter_keyboard(key, requester_id, files, offset):
         InlineKeyboardButton("🎞 QUALITY", callback_data=f"resultquality:{key}"),
     ]]
     for file in page_files:
-        rows.append([InlineKeyboardButton(
-            text=f"✨[{get_size(file.file_size)}]➵{file.file_name}"[:64],
-            callback_data=f"files#{file.file_id}"
-        )])
+        rows.append(_build_split_file_row(file, "files"))
     total_pages = max(1, math.ceil(len(files) / 10))
     nav = []
     if offset > 0:
@@ -1463,7 +1480,6 @@ async def result_undo_filter(client, query):
     active = state.get("active_filters") or {}
     base_files = state.get("base_files") or []
     if active:
-        # Reapply the previous active filter combination using the same matching rules.
         aliases = {
             "BEN": ("bengali", "bangla", "ben", "bn"), "ENG": ("english", "eng", "en"),
             "HIN": ("hindi", "hin", "hi"), "KAN": ("kannada", "kanada", "kannad", "kan", "kn"),
