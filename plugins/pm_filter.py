@@ -1400,10 +1400,8 @@ async def advantage_spell_chok(client, msg):
         ],[
                  InlineKeyboardButton('🔍 ɢᴏᴏɢʟᴇ 🔎', url=f"https://www.google.com/search?q={reqst_gle}")
              ]]
-        
-        k = await msg.reply_text(
-            text=script.SPOLL_NOT_FND, 
-            from plugins.movie_request import PENDING_REQUESTS, _clean_query
+
+        from plugins.movie_request import PENDING_REQUESTS, _clean_query
         req_id = f"{msg.chat.id}_{msg.id}"
         PENDING_REQUESTS[req_id] = {
             "query": _clean_query(mv_rqst),
@@ -1424,6 +1422,9 @@ async def advantage_spell_chok(client, msg):
                 InlineKeyboardButton('📩 Request Admin', callback_data=f"reqmov:{req_id}")
             ]
         ]
+
+        k = await msg.reply_text(
+            text=script.SPOLL_NOT_FND,
             reply_markup=InlineKeyboardMarkup(button),
             reply_to_message_id=msg.id
         )
