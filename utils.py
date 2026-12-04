@@ -610,6 +610,9 @@ async def verify_user(bot, userid, token):
     await update_verify_status(user.id, date_var, temp_time)
 
 async def check_verification(bot, userid):
+    from database.premium_db import has_free_access
+    if await has_free_access(int(userid)):
+        return True
     user = await bot.get_users(int(userid))
     if not await db.is_user_exist(user.id):
         await db.add_user(user.id, user.first_name)
