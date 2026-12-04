@@ -1218,6 +1218,8 @@ async def auto_filter(client, msg, spoll=False):
                 if settings["spell_check"]:
                     return await advantage_spell_chok(client, msg)
                 else:
+                    from plugins.movie_request import send_not_found_with_request
+                    return await send_not_found_with_request(msg, search)
                     return
             files = all_files[:10]
             total_results = len(all_files)
@@ -1401,6 +1403,27 @@ async def advantage_spell_chok(client, msg):
         
         k = await msg.reply_text(
             text=script.SPOLL_NOT_FND, 
+            from plugins.movie_request import PENDING_REQUESTS, _clean_query
+        req_id = f"{msg.chat.id}_{msg.id}"
+        PENDING_REQUESTS[req_id] = {
+            "query": _clean_query(mv_rqst),
+            "user_id": msg.from_user.id if msg.from_user else 0,
+            "user_mention": msg.from_user.mention if msg.from_user else "User",
+            "chat_title": msg.chat.title if msg.chat.title else "Private Chat",
+        }
+        button = [
+            [
+                InlineKeyboardButton('KAN', 'ksp'),
+                InlineKeyboardButton('ENG', 'esp'),
+                InlineKeyboardButton('MAL', 'msp'),
+                InlineKeyboardButton('HIN', 'hsp'),
+                InlineKeyboardButton('TAM', 'tsp')
+            ],
+            [
+                InlineKeyboardButton('🔍 ɢᴏᴏɢʟᴇ 🔎', url=f"https://www.google.com/search?q={reqst_gle}"),
+                InlineKeyboardButton('📩 Request Admin', callback_data=f"reqmov:{req_id}")
+            ]
+        ]
             reply_markup=InlineKeyboardMarkup(button),
             reply_to_message_id=msg.id
         )
