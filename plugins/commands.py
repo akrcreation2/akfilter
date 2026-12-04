@@ -41,6 +41,8 @@ async def start(client, message):
             await db.add_chat(message.chat.id, message.chat.title)
         return 
     if not await db.is_user_exist(message.from_user.id):
+        from database.premium_db import ensure_first_day_trial
+        await ensure_first_day_trial(message.from_user.id)
         await db.add_user(message.from_user.id, message.from_user.first_name)
         await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(message.from_user.id, message.from_user.mention))
     if len(message.command) != 2:
