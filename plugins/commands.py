@@ -57,9 +57,10 @@ async def start(client, message):
             InlineKeyboardButton("☠︎︎ ᴀʙᴏᴜᴛ ☠︎︎", callback_data="about")
             ]]
         reply_markup = InlineKeyboardMarkup(buttons)
-        #add emoji loading then run 1 sec and dlt
-        m=await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏") 
-        await asyncio.sleep(1.2)#1.2sec sleep
+        from utils import get_trending_reply_keyboard
+        trend_kb = await get_trending_reply_keyboard()
+        m = await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏", reply_markup=trend_kb)
+        await asyncio.sleep(1.2)
         await m.delete()
         await message.reply_photo(
             photo=random.choice(PICS),
