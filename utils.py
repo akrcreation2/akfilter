@@ -644,7 +644,6 @@ async def check_verification(bot, userid):
 
 _LAST_USER_KB_HASH = {}
 
-
 async def get_trending_reply_keyboard():
     from pyrogram.types import ReplyKeyboardMarkup, KeyboardButton
     from database.trending_db import get_trending_and_recent_10
@@ -660,8 +659,7 @@ async def get_trending_reply_keyboard():
     return ReplyKeyboardMarkup(
         rows,
         resize_keyboard=True,
-        is_persistent=True,
-        input_field_placeholder="🎬 Tap a trending movie or type name...",
+        is_persistent=True
     )
 
 async def maybe_refresh_user_trending_kb(client, chat_id: int):
