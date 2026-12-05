@@ -60,13 +60,10 @@ async def start(client, message):
         from utils import get_trending_reply_keyboard
         trend_kb = await get_trending_reply_keyboard()
 
-        # Show Namaskara Devru for 1.2s, attach bottom keyboard, then switch to welcome message
+        # 1 sec Namaskara Devru -> auto delete -> instant welcome photo
         m = await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏", reply_markup=trend_kb)
-        await asyncio.sleep(1.2)
-        try:
-            await m.edit_text("🎬 <b>Select a movie below or type any movie name to search:</b>", parse_mode=enums.ParseMode.HTML)
-        except Exception:
-            pass
+        await asyncio.sleep(1.0)
+        await m.delete()
 
         caption_txt = script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME)
         try:
@@ -84,7 +81,6 @@ async def start(client, message):
                 disable_web_page_preview=True
             )
         return
-
 
     if not await is_subscribed(message.from_user.id, client):
         links = await create_invite_links(client)
