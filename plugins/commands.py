@@ -60,8 +60,8 @@ async def start(client, message):
         from utils import get_trending_reply_keyboard
         trend_kb = await get_trending_reply_keyboard()
 
-        # 1 sec Namaskara Devru -> auto delete -> instant welcome photo
-        m = await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏", reply_markup=trend_kb)
+        # 1 sec Namaskara Devru -> auto delete
+        m = await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏")
         await asyncio.sleep(1.0)
         await m.delete()
 
@@ -80,6 +80,10 @@ async def start(client, message):
                 parse_mode=enums.ParseMode.HTML,
                 disable_web_page_preview=True
             )
+
+        # Set bottom 10-movie keyboard (NOT deleted, so Telegram keeps keyboard permanent)
+        if trend_kb:
+            await message.reply_text("🎬", reply_markup=trend_kb)
         return
 
     if not await is_subscribed(message.from_user.id, client):
