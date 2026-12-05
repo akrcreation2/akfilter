@@ -60,17 +60,31 @@ async def start(client, message):
         from utils import get_trending_reply_keyboard
         trend_kb = await get_trending_reply_keyboard()
 
-        #add emoji loading then run 1 sec and dlt
+        # Show Namaskara Devru for 1.2s, attach bottom keyboard, then switch to welcome message
         m = await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏", reply_markup=trend_kb)
         await asyncio.sleep(1.2)
-        await m.edit_text("🔥 <b>Trending & Recent Movies 👇</b>", parse_mode=enums.ParseMode.HTML)
-        await message.reply_photo(
-            photo=random.choice(PICS),
-            caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
-            reply_markup=reply_markup,
-            parse_mode=enums.ParseMode.HTML
-        )
+        try:
+            await m.edit_text("🎬 <b>Select a movie below or type any movie name to search:</b>", parse_mode=enums.ParseMode.HTML)
+        except Exception:
+            pass
+
+        caption_txt = script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME)
+        try:
+            await message.reply_photo(
+                photo=random.choice(PICS),
+                caption=caption_txt,
+                reply_markup=reply_markup,
+                parse_mode=enums.ParseMode.HTML
+            )
+        except Exception:
+            await message.reply_text(
+                text=caption_txt,
+                reply_markup=reply_markup,
+                parse_mode=enums.ParseMode.HTML,
+                disable_web_page_preview=True
+            )
         return
+
 
     if not await is_subscribed(message.from_user.id, client):
         links = await create_invite_links(client)
