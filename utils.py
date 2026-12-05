@@ -665,23 +665,23 @@ async def get_trending_reply_keyboard():
         is_persistent=True
     )
 
-
 async def maybe_refresh_user_trending_kb(client, chat_id: int):
-    """Matthe /start kodadhe bottom 10-movie keyboard automatic update maduththe."""
+    """Yavude text message illadhe bottom 10-movie keyboard silent agi update maduththe."""
     from database.trending_db import get_trending_and_recent_10
 
     movies = await get_trending_and_recent_10()
+    if not movies:
+        return
     kb_hash = "|".join(movies)
     if _LAST_USER_KB_HASH.get(chat_id) == kb_hash:
         return
     _LAST_USER_KB_HASH[chat_id] = kb_hash
 
     kb = await get_trending_reply_keyboard()
+    if not kb:
+        return
     try:
-        await client.send_message(chat_id, "🔥 <b>Trending List Updated 👇</b>", reply_markup=kb)
+        m = await client.send_message(chat_id, "\u2063", reply_markup=kb)
+        await m.delete()
     except Exception:
         pass
-
-
-
-
