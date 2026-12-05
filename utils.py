@@ -664,9 +664,8 @@ async def get_trending_reply_keyboard():
         input_field_placeholder="🎬 Tap a trending movie or type name...",
     )
 
-
 async def maybe_refresh_user_trending_kb(client, chat_id: int):
-    """Matthe /start kodadhe bottom 10-movie keyboard silent agi update maduththe."""
+    """Matthe /start kodadhe bottom 10-movie keyboard automatic update maduththe."""
     from database.trending_db import get_trending_and_recent_10
 
     movies = await get_trending_and_recent_10()
@@ -677,10 +676,10 @@ async def maybe_refresh_user_trending_kb(client, chat_id: int):
 
     kb = await get_trending_reply_keyboard()
     try:
-        m = await client.send_message(chat_id, "🔄", reply_markup=kb)
-        await m.delete()
+        await client.send_message(chat_id, "🔥 <b>Trending List Updated 👇</b>", reply_markup=kb)
     except Exception:
         pass
+
 
 
 
