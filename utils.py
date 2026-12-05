@@ -640,3 +640,47 @@ async def check_verification(bot, userid):
                 return True
         else:
             return True
+
+
+_LAST_USER_KB_HASH = {}
+
+
+async def get_trending_reply_keyboard():
+    from pyrogram.types import ReplyKeyboardMarkup, KeyboardButton
+    from database.trending_db import get_trending_and_recent_10
+
+    movies = await get_trending_and_recent_10()
+    rows = []
+    for i in range(0, len(movies), 2):
+        row = [KeyboardButton(movies[i])]
+        if i + 1 < len(movies):
+            row.append(KeyboardButton(movies[i + 1]))
+        rows.append(row)
+
+    return ReplyKeyboardMarkup(
+        rows,
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="🎬 Tap a trending movie or type name...",
+    )
+
+
+async def maybe_refresh_user_trending_kb(client, chat_id: int):
+    """Matthe /start kodadhe bottom 10-movie keyboard silent agi update maduththe."""
+    from database.trending_db import get_trending_and_recent_10
+
+    movies = await get_trending_and_recent_10()
+    kb_hash = "|".join(movies)
+    if _LAST_USER_KB_HASH.get(chat_id) == kb_hash:
+        return
+    _LAST_USER_KB_HASH[chat_id] = kb_hash
+
+    kb = await get_trending_reply_keyboard()
+    try:
+        m = await client.send_message(chat_id, "🔄", reply_markup=kb)
+        await m.delete()
+    except Exception:
+        pass
+
+
+
