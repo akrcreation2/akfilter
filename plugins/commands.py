@@ -59,9 +59,11 @@ async def start(client, message):
         reply_markup = InlineKeyboardMarkup(buttons)
         from utils import get_trending_reply_keyboard
         trend_kb = await get_trending_reply_keyboard()
+
+        #add emoji loading then run 1 sec and dlt
         m = await message.reply_text("ನಮಸ್ಕಾರ ದೇವ್ರು 🙏", reply_markup=trend_kb)
         await asyncio.sleep(1.2)
-        await m.delete()
+        await m.edit_text("🔥 <b>Trending & Recent Movies 👇</b>", parse_mode=enums.ParseMode.HTML)
         await message.reply_photo(
             photo=random.choice(PICS),
             caption=script.START_TXT.format(message.from_user.mention, temp.U_NAME, temp.B_NAME),
@@ -69,6 +71,7 @@ async def start(client, message):
             parse_mode=enums.ParseMode.HTML
         )
         return
+
     if not await is_subscribed(message.from_user.id, client):
         links = await create_invite_links(client)
         btn = [[InlineKeyboardButton("🤖 Join Updates Channel", url=url)] for url in links.values()]
