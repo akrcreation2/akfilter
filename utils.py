@@ -649,6 +649,9 @@ async def get_trending_reply_keyboard():
     from database.trending_db import get_trending_and_recent_10
 
     movies = await get_trending_and_recent_10()
+    if not movies:
+        return None
+
     rows = []
     for i in range(0, len(movies), 2):
         row = [KeyboardButton(movies[i])]
@@ -661,6 +664,7 @@ async def get_trending_reply_keyboard():
         resize_keyboard=True,
         is_persistent=True
     )
+
 
 async def maybe_refresh_user_trending_kb(client, chat_id: int):
     """Matthe /start kodadhe bottom 10-movie keyboard automatic update maduththe."""
