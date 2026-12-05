@@ -1223,6 +1223,11 @@ async def auto_filter(client, msg, spoll=False):
                     return
             files = all_files[:10]
             total_results = len(all_files)
+            from database.trending_db import record_successful_search
+            await record_successful_search(search)
+            if message.chat.type == enums.ChatType.PRIVATE:
+                from utils import maybe_refresh_user_trending_kb
+                asyncio.create_task(maybe_refresh_user_trending_kb(client, message.chat.id))
             offset = 10 if total_results > 10 else ""
         else:
             return
