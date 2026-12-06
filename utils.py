@@ -641,8 +641,8 @@ async def check_verification(bot, userid):
         else:
             return True
 
-
 _LAST_USER_KB_HASH = {}
+
 
 async def get_trending_reply_keyboard():
     from pyrogram.types import ReplyKeyboardMarkup, KeyboardButton
@@ -665,8 +665,9 @@ async def get_trending_reply_keyboard():
         is_persistent=True
     )
 
+
 async def maybe_refresh_user_trending_kb(client, chat_id: int):
-    """Matthe /start kodadhe bottom 10-movie keyboard update maduththe (no extra text)."""
+    """Yavude sticker/extra message illadhe bottom 10-movie keyboard update maduththe."""
     from database.trending_db import get_trending_and_recent_10
 
     movies = await get_trending_and_recent_10()
@@ -681,6 +682,7 @@ async def maybe_refresh_user_trending_kb(client, chat_id: int):
     if not kb:
         return
     try:
-        await client.send_message(chat_id, "🎬", reply_markup=kb)
+        # Invisible Braille blank character (renders as clean tiny bubble, NOT a big sticker)
+        await client.send_message(chat_id, "\u2800", reply_markup=kb)
     except Exception:
         pass
