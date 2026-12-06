@@ -81,9 +81,8 @@ async def start(client, message):
                 disable_web_page_preview=True
             )
 
-        # Set bottom 10-movie keyboard (NOT deleted, so Telegram keeps keyboard permanent)
         if trend_kb:
-            await message.reply_text("🎬", reply_markup=trend_kb)
+            await message.reply_text("\u2800", reply_markup=trend_kb)
         return
 
     if not await is_subscribed(message.from_user.id, client):
