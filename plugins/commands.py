@@ -82,7 +82,11 @@ async def start(client, message):
             )
 
         if trend_kb:
-            await message.reply_text("\u2800", reply_markup=trend_kb)
+            await message.reply_text(
+                "🎬 <b>Trending & Recent Movies:</b>",
+                reply_markup=trend_kb,
+                parse_mode=enums.ParseMode.HTML,
+            )
         return
 
     if not await is_subscribed(message.from_user.id, client):
