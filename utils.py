@@ -665,9 +665,9 @@ async def get_trending_reply_keyboard():
         is_persistent=True
     )
 
-
 async def maybe_refresh_user_trending_kb(client, chat_id: int):
-    """Yavude sticker/extra message illadhe bottom 10-movie keyboard update maduththe."""
+    """Official Telegram + Plus Messenger eradallu bottom 10-movie keyboard update maduththe."""
+    from pyrogram import enums
     from database.trending_db import get_trending_and_recent_10
 
     movies = await get_trending_and_recent_10()
@@ -682,7 +682,11 @@ async def maybe_refresh_user_trending_kb(client, chat_id: int):
     if not kb:
         return
     try:
-        # Invisible Braille blank character (renders as clean tiny bubble, NOT a big sticker)
-        await client.send_message(chat_id, "\u2800", reply_markup=kb)
+        await client.send_message(
+            chat_id,
+            "🎬 <b>Trending & Recent Movies:</b>",
+            reply_markup=kb,
+            parse_mode=enums.ParseMode.HTML,
+        )
     except Exception:
         pass
