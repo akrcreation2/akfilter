@@ -22,18 +22,34 @@ BLOCKED_QUERIES = {
 
 
 def extract_clean_movie_name(raw_file_name: str, fallback_query: str = "") -> str:
-    """Extract clean movie title + year from actual DB file_name."""
+    """
+    Extract pure movie title ONLY (NO year, NO channel tags like SKS/Santhe).
+    Examples:
+      'SKS KGF : Chapter 1 (2018).mkv' -> 'KGF Chapter 1'
+      'Santhe Bigg Boss.mp4' -> 'Bigg Boss'
+      'RajaHuli (2013) Kan.mkv' -> 'RajaHuli'
+    """
     name = raw_file_name or fallback_query or ""
+    # Remove leading file size tags like (458.94 MB) or [1.2 GB]
     name = re.sub(r"^[\(\[][\d\.]+\s*(?:MB|GB|KB)[\)\]]\s*", "", name, flags=re.IGNORECASE)
+    # Remove file extension
     name = re.sub(r"\.(mkv|mp4|avi|mov|webm|flv|m4v|srt|zip|rar)$", "", name, flags=re.IGNORECASE)
+    # Remove @usernames or website links
     name = re.sub(r"@\w+|www\.[^\s]+", " ", name)
-    name = re.sub(r"[._\[\]]+", " ", name)
+    # Remove channel/uploader prefixes at the start (SKS, Santhe, Cini Santhe, etc.)
+    name = re.sub(
+        r"^(?:cini\s*santhe|santhe|sks|knmlpro2|knml|renamed\s*by)\s*[-:|–—]*\s*",
+        "",
+        name,
+        flags=re.IGNORECASE,
+    )
+    # Replace dots, underscores, brackets, colons with spaces
+    name = re.sub(r"[._\[\]:]+", " ", name)
     name = re.sub(r"\s+", " ", name).strip()
 
+    # Cut off at release year (1950-2029) so year is NEVER included
     year_match = re.search(r"\b(19[5-9]\d|20[0-2]\d)\b", name)
-    year_str = ""
     if year_match:
-        year_str = f" ({year_match.group(1)})"
         title_part = name[:year_match.start()].strip(" -–—(:")
     else:
         cut_match = re.search(
@@ -46,20 +62,23 @@ def extract_clean_movie_name(raw_file_name: str, fallback_query: str = "") -> st
         )
         title_part = name[:cut_match.start()].strip(" -–—(:") if cut_match else name
 
+    # Strip any remaining year in parentheses just in case
+    title_part = re.sub(r"\(\s*\d{4}\s*\)", "", title_part)
     title_part = re.sub(r"\s+", " ", title_part).strip(" -–—():")
+
     if len(title_part) < 2:
-        title_part = re.sub(r"\s+", " ", fallback_query).strip()
+        title_part = re.sub(r"\(\s*\d{4}\s*\)", "", fallback_query or "").strip()
+        title_part = re.sub(r"\s+", " ", title_part).strip()
 
     if title_part.islower():
         words = [w if w.isupper() and len(w) <= 5 else w.capitalize() for w in title_part.split()]
         title_part = " ".join(words)
 
-    final_title = f"{title_part[:32].strip()}{year_str}"
-    return final_title[:40]
+    return title_part[:35].strip()
 
 
 async def record_successful_search(query: str, matched_files=None):
-    """Record clean DB movie title ONLY when a real movie is searched."""
+    """Record pure movie title ONLY when a real movie is searched."""
     global _CACHE_EXPIRES_AT
     q_clean = re.sub(r"\s+", " ", (query or "").strip()).lower()
     if len(q_clean) < 2:
@@ -75,7 +94,7 @@ async def record_successful_search(query: str, matched_files=None):
     first_file = matched_files[0]
     raw_fname = getattr(first_file, "file_name", "") or ""
     display_title = extract_clean_movie_name(raw_fname, query)
-    norm_key = re.sub(r"\(\d{4}\)", "", display_title).strip().lower()
+    norm_key = display_title.lower().strip()
 
     if len(norm_key) < 2 or norm_key in BLOCKED_QUERIES:
         return
@@ -97,10 +116,9 @@ async def record_successful_search(query: str, matched_files=None):
 
 async def get_trending_and_recent_10() -> list[str]:
     """
-    Always returns up to 10 REAL movies from your DB:
+    Returns up to 10 pure movie names (NO years, NO SKS/Santhe prefixes):
       - 1..5: Top 5 most-searched movies
       - 6..10: Latest 5 recently-searched movies
-      - Fills remaining slots from latest real files in Media DB so list is NEVER empty!
     """
     global _CACHE_MOVIES, _CACHE_EXPIRES_AT
     now_ts = time.monotonic()
@@ -111,27 +129,34 @@ async def get_trending_and_recent_10() -> list[str]:
 
     top_cursor = trending_col.find({}).sort([("count", -1), ("last_searched_at", -1)]).limit(5)
     top_docs = await top_cursor.to_list(length=5)
-    result = [d["title"] for d in top_docs]
-    seen_keys = {d["norm_key"] for d in top_docs}
+    result = []
+    seen_keys = set()
 
-    recent_cursor = (
-        trending_col.find({"norm_key": {"$nin": list(seen_keys)}})
-        .sort("last_searched_at", -1)
-        .limit(5)
-    )
-    recent_docs = await recent_cursor.to_list(length=5)
+    for d in top_docs:
+        clean_t = extract_clean_movie_name(d["title"])
+        nkey = clean_t.lower()
+        if len(nkey) >= 2 and nkey not in BLOCKED_QUERIES and nkey not in seen_keys:
+            result.append(clean_t)
+            seen_keys.add(nkey)
+
+    recent_cursor = trending_col.find({}).sort("last_searched_at", -1).limit(15)
+    recent_docs = await recent_cursor.to_list(length=15)
     for d in recent_docs:
-        result.append(d["title"])
-        seen_keys.add(d["norm_key"])
+        if len(result) >= 10:
+            break
+        clean_t = extract_clean_movie_name(d["title"])
+        nkey = clean_t.lower()
+        if len(nkey) >= 2 and nkey not in BLOCKED_QUERIES and nkey not in seen_keys:
+            result.append(clean_t)
+            seen_keys.add(nkey)
 
-    # If fewer than 10 searches exist yet, pull real movie titles directly from your Media DB
     if len(result) < 10:
         try:
             async for doc in Media.find().sort("$natural", -1).limit(40):
-                clean_title = extract_clean_movie_name(getattr(doc, "file_name", ""))
-                nkey = re.sub(r"\(\d{4}\)", "", clean_title).strip().lower()
+                clean_t = extract_clean_movie_name(getattr(doc, "file_name", ""))
+                nkey = clean_t.lower()
                 if len(nkey) >= 2 and nkey not in BLOCKED_QUERIES and nkey not in seen_keys:
-                    result.append(clean_title)
+                    result.append(clean_t)
                     seen_keys.add(nkey)
                     if len(result) >= 10:
                         break
